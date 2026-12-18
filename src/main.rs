@@ -9,7 +9,6 @@
 /// head will new insert
 ///
 ///
-
 mod circular_buffer;
 
 fn main() {

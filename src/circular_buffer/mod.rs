@@ -81,65 +81,172 @@ impl<T> CircularBuffer<T> {
 
 #[cfg(test)]
 mod tests {
-    use crate::circular_buffer;
+    use super::*;
 
-use super::*;
+    // --------------------------------------------------
+    // 1. CONSTRUCTION
+    // --------------------------------------------------
 
     #[test]
-    fn test_push() {
-        let mut circular_buffer = circular_buffer::CircularBuffer::new(5);
-        let _ = circular_buffer.push(0);
-        assert_eq!(1, circular_buffer.len);
-        // as (0+1)%5 = 1
-        // assert_eq!(1, circular_buffer.head);
-        let _ = circular_buffer.push(0);
-        assert_eq!(2, circular_buffer.len);
-        let _ = circular_buffer.push(0);
-        assert_eq!(3, circular_buffer.len);
-        let _ = circular_buffer.push(0);
-        assert_eq!(4, circular_buffer.len);
-        let _ = circular_buffer.push(0);
-        assert_eq!(5, circular_buffer.len);
-        let a = circular_buffer.push(0);
-        assert_eq!(a.is_err(), true);
-        circular_buffer.pop();
-        assert_eq!(4, circular_buffer.len);
-        circular_buffer.pop();
-        assert_eq!(3, circular_buffer.len);
-        circular_buffer.pop();
-        assert_eq!(2, circular_buffer.len);
-        circular_buffer.pop();
-        assert_eq!(1, circular_buffer.len);
-        circular_buffer.pop();
-        assert_eq!(0, circular_buffer.len);
-        assert_eq!(circular_buffer.is_full(), false)
+    fn test_new_buffer() {
+        let queue: CircularBuffer<i32> = CircularBuffer::new(5);
+
+        assert_eq!(queue.len, 0);
+        assert_eq!(queue.head, 0);
+        assert_eq!(queue.get_capacity(), 5);
+        assert!(queue.is_empty());
+        assert!(!queue.is_full());
     }
+
+    #[test]
+    fn test_new_zero_capacity() {
+        let queue: CircularBuffer<i32> = CircularBuffer::new(0);
+
+        assert_eq!(queue.len, 0);
+        assert_eq!(queue.head, 0);
+        assert_eq!(queue.get_capacity(), 0);
+        assert!(queue.is_empty());
+        assert!(queue.is_full());
+    }
+
+    // --------------------------------------------------
+    // 2. BASIC PUSH / POP
+    // --------------------------------------------------
+
+    #[test]
+    fn test_single_push_and_pop() {
+        let mut queue = CircularBuffer::new(5);
+
+        queue.push(10).unwrap();
+
+        assert_eq!(queue.len, 1);
+        assert_eq!(queue.pop(), Some(10));
+        assert_eq!(queue.len, 0);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_fifo_order() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 1..=5 {
+            queue.push(i).unwrap();
+        }
+
+        for expected in 1..=5 {
+            assert_eq!(queue.pop(), Some(expected));
+        }
+
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_pop_from_empty_buffer() {
+        let mut queue: CircularBuffer<i32> = CircularBuffer::new(5);
+
+        assert_eq!(queue.pop(), None);
+        assert_eq!(queue.len, 0);
+        assert_eq!(queue.head, 0);
+    }
+
+    #[test]
+    fn test_multiple_push_pop_cycles() {
+        let mut queue = CircularBuffer::new(3);
+
+        for round in 0..10 {
+            for i in 0..3 {
+                queue.push(round * 10 + i).unwrap();
+            }
+
+            for i in 0..3 {
+                assert_eq!(queue.pop(), Some(round * 10 + i));
+            }
+
+            assert!(queue.is_empty());
+        }
+    }
+
+    // --------------------------------------------------
+    // 3. WRAPAROUND
+    // --------------------------------------------------
 
     #[test]
     fn test_wraparound() {
         let mut queue = CircularBuffer::new(5);
 
         for i in 0..5 {
-            assert!(queue.push(i).is_ok());
+            queue.push(i).unwrap();
         }
 
         assert_eq!(queue.pop(), Some(0));
         assert_eq!(queue.pop(), Some(1));
 
-        assert!(queue.push(5).is_ok());
-        assert!(queue.push(6).is_ok());
+        queue.push(5).unwrap();
+        queue.push(6).unwrap();
 
-        assert_eq!(queue.pop(), Some(2));
-        assert_eq!(queue.pop(), Some(3));
-        assert_eq!(queue.pop(), Some(4));
-        assert_eq!(queue.pop(), Some(5));
-        assert_eq!(queue.pop(), Some(6));
+        for expected in 2..7 {
+            assert_eq!(queue.pop(), Some(expected));
+        }
 
         assert!(queue.is_empty());
     }
 
     #[test]
-    fn test_resize() {
+    fn test_multiple_wraparounds() {
+        let mut queue = CircularBuffer::new(3);
+
+        for i in 0..30 {
+            queue.push(i).unwrap();
+            assert_eq!(queue.pop(), Some(i));
+        }
+
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_wraparound_with_partial_buffer() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 0..5 {
+            queue.push(i).unwrap();
+        }
+
+        queue.pop();
+        queue.pop();
+        queue.pop();
+
+        queue.push(5).unwrap();
+        queue.push(6).unwrap();
+        queue.push(7).unwrap();
+
+        assert_eq!(queue.pop(), Some(3));
+        assert_eq!(queue.pop(), Some(4));
+        assert_eq!(queue.pop(), Some(5));
+        assert_eq!(queue.pop(), Some(6));
+        assert_eq!(queue.pop(), Some(7));
+    }
+
+    // --------------------------------------------------
+    // 4. RESERVE / RESIZING
+    // --------------------------------------------------
+
+    #[test]
+    fn test_reserve_increases_capacity() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 0..5 {
+            queue.push(i).unwrap();
+        }
+
+        queue.reserve(10).unwrap();
+
+        assert_eq!(queue.get_capacity(), 10);
+        assert_eq!(queue.len, 5);
+        assert_eq!(queue.head, 0);
+    }
+
+    #[test]
+    fn test_reserve_preserves_fifo_order() {
         let mut queue = CircularBuffer::new(5);
 
         for i in 0..5 {
@@ -149,11 +256,270 @@ use super::*;
         queue.pop();
         queue.pop();
 
+        queue.reserve(10).unwrap();
+
+        assert_eq!(queue.head, 0);
+
+        for expected in 2..5 {
+            assert_eq!(queue.pop(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn test_reserve_after_wraparound() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 0..5 {
+            queue.push(i).unwrap();
+        }
+
+        queue.pop();
+        queue.pop();
+
+        queue.push(5).unwrap();
+        queue.push(6).unwrap();
+
         assert_eq!(queue.head, 2);
+        assert_eq!(queue.len, 5);
 
         queue.reserve(10).unwrap();
 
         assert_eq!(queue.head, 0);
+        assert_eq!(queue.len, 5);
+
+        for expected in 2..7 {
+            assert_eq!(queue.pop(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn test_reserve_smaller_than_current_capacity_is_noop() {
+        let mut queue = CircularBuffer::new(10);
+
+        queue.push(10).unwrap();
+        queue.push(20).unwrap();
+
+        queue.reserve(5).unwrap();
+
+        assert_eq!(queue.get_capacity(), 10);
+        assert_eq!(queue.len, 2);
+        assert_eq!(queue.pop(), Some(10));
+        assert_eq!(queue.pop(), Some(20));
+    }
+
+    #[test]
+    fn test_reserve_equal_capacity_is_noop() {
+        let mut queue = CircularBuffer::new(5);
+
+        queue.push(10).unwrap();
+
+        queue.reserve(5).unwrap();
+
+        assert_eq!(queue.get_capacity(), 5);
+        assert_eq!(queue.pop(), Some(10));
+    }
+
+    #[test]
+    fn test_reserve_smaller_than_len_returns_error() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 0..5 {
+            queue.push(i).unwrap();
+        }
+
+        let result = queue.reserve(2);
+
+        assert!(result.is_err());
+        assert_eq!(queue.len, 5);
+        assert_eq!(queue.get_capacity(), 5);
+
+        for expected in 0..5 {
+            assert_eq!(queue.pop(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn test_reserve_zero_capacity_buffer() {
+        let mut queue: CircularBuffer<i32> = CircularBuffer::new(0);
+
+        queue.reserve(5).unwrap();
+
+        assert_eq!(queue.get_capacity(), 5);
+
+        queue.push(100).unwrap();
+
+        assert_eq!(queue.pop(), Some(100));
+    }
+
+    // --------------------------------------------------
+    // 5. AUTOMATIC GROWTH
+    // --------------------------------------------------
+
+    #[test]
+    fn test_automatic_growth() {
+        let mut queue = CircularBuffer::new(2);
+
+        queue.push(10).unwrap();
+        queue.push(20).unwrap();
+
+        assert_eq!(queue.get_capacity(), 2);
+
+        queue.push(30).unwrap();
+
+        assert_eq!(queue.get_capacity(), 4);
         assert_eq!(queue.len, 3);
+
+        assert_eq!(queue.pop(), Some(10));
+        assert_eq!(queue.pop(), Some(20));
+        assert_eq!(queue.pop(), Some(30));
+    }
+
+    #[test]
+    fn test_multiple_automatic_growth() {
+        let mut queue = CircularBuffer::new(1);
+
+        for i in 0..100 {
+            queue.push(i).unwrap();
+        }
+
+        assert_eq!(queue.len, 100);
+        assert!(queue.get_capacity() >= 100);
+
+        for expected in 0..100 {
+            assert_eq!(queue.pop(), Some(expected));
+        }
+
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_growth_after_wraparound() {
+        let mut queue = CircularBuffer::new(4);
+
+        for i in 1..=4 {
+            queue.push(i).unwrap();
+        }
+
+        assert_eq!(queue.pop(), Some(1));
+        assert_eq!(queue.pop(), Some(2));
+
+        queue.push(5).unwrap();
+        queue.push(6).unwrap();
+
+        assert_eq!(queue.head, 2);
+
+        queue.push(7).unwrap();
+
+        assert_eq!(queue.get_capacity(), 8);
+        assert_eq!(queue.head, 0);
+
+        for expected in 3..=7 {
+            assert_eq!(queue.pop(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn test_automatic_growth_from_zero_capacity() {
+        let mut queue = CircularBuffer::new(0);
+
+        queue.push(10).unwrap();
+
+        assert_eq!(queue.get_capacity(), 1);
+        assert_eq!(queue.pop(), Some(10));
+
+        queue.push(20).unwrap();
+
+        assert_eq!(queue.get_capacity(), 1);
+        assert_eq!(queue.pop(), Some(20));
+    }
+
+    // --------------------------------------------------
+    // 6. OWNERSHIP / GENERIC TYPES
+    // --------------------------------------------------
+
+    #[derive(Debug)]
+    struct UserEvent {
+        id: u64,
+        message: String,
+    }
+
+    #[test]
+    fn test_non_clone_elements() {
+        let mut queue = CircularBuffer::new(1);
+
+        queue
+            .push(UserEvent {
+                id: 100,
+                message: "payment received".into(),
+            })
+            .unwrap();
+
+        queue
+            .push(UserEvent {
+                id: 200,
+                message: "payment settled".into(),
+            })
+            .unwrap();
+
+        let event = queue.pop().unwrap();
+
+        assert_eq!(event.id, 100);
+        assert_eq!(event.message, "payment received");
+
+        let event = queue.pop().unwrap();
+
+        assert_eq!(event.id, 200);
+        assert_eq!(event.message, "payment settled");
+    }
+
+    // --------------------------------------------------
+    // 7. STATE / INVARIANT TESTS
+    // --------------------------------------------------
+
+    #[test]
+    fn test_head_advances_after_pop() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 0..3 {
+            queue.push(i).unwrap();
+        }
+
+        queue.pop();
+
+        assert_eq!(queue.head, 1);
+        assert_eq!(queue.len, 2);
+    }
+
+    #[test]
+    fn test_head_wraps_after_last_index() {
+        let mut queue = CircularBuffer::new(3);
+
+        for i in 0..3 {
+            queue.push(i).unwrap();
+        }
+
+        for _ in 0..3 {
+            queue.pop();
+        }
+
+        assert_eq!(queue.head, 0);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_len_and_capacity_invariants() {
+        let mut queue = CircularBuffer::new(3);
+
+        for i in 0..100 {
+            queue.push(i).unwrap();
+
+            assert!(queue.len <= queue.get_capacity());
+        }
+
+        for _ in 0..100 {
+            queue.pop();
+
+            assert!(queue.len <= queue.get_capacity());
+        }
     }
 }
