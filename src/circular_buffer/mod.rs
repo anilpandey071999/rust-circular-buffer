@@ -1,29 +1,41 @@
-pub struct CircularBuffer<T>{
+pub struct CircularBuffer<T> {
     head: usize,
     len: usize,
-    // capacity: usize,
-    buffer: Vec<Option<T>>
+    buffer: Vec<Option<T>>,
 }
 
 impl<T> CircularBuffer<T> {
     pub fn new(capacity: usize) -> Self {
         let mut vec_data = Vec::with_capacity(capacity);
-        vec_data.resize_with(capacity, ||None);
-        Self{
+        vec_data.resize_with(capacity, || None);
+        Self {
             head: 0,
-            len:0,
-            // capacity,
-            buffer: vec_data
+            len: 0,
+            buffer: vec_data,
         }
     }
 
-    fn get_capacity(&self) -> usize { self.buffer.len() }
-    pub fn is_full(&self) -> bool { self.get_capacity() == self.len}
-    pub fn is_empty(&self) -> bool { self.len == 0 }
+    fn get_capacity(&self) -> usize {
+        self.buffer.len()
+    }
+    pub fn is_full(&self) -> bool {
+        self.get_capacity() == self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
 
     pub fn push(&mut self, element: T) -> Result<(), T> {
         if self.is_full() {
-            return Err(element);
+            let new_capacity = self
+                .get_capacity()
+                .checked_mul(2)
+                .unwrap_or(usize::MAX)
+                .max(1);
+            if let Err(err) = self.reserve(new_capacity) {
+                eprintln!("{err}");
+                return Err(element);
+            }
         }
         let tail_index = (self.head + self.len) % self.get_capacity();
         self.buffer[tail_index] = Some(element);
@@ -32,7 +44,7 @@ impl<T> CircularBuffer<T> {
     }
 
     pub fn pop(&mut self) -> Option<T> {
-        if self.is_empty(){
+        if self.is_empty() {
             return None;
         }
         let val = self.buffer[self.head].take();
@@ -41,7 +53,7 @@ impl<T> CircularBuffer<T> {
         val
     }
 
-    pub fn reserve(&mut self, new_capacity: usize) -> Result<(), &str>{
+    pub fn reserve(&mut self, new_capacity: usize) -> Result<(), &str> {
         if new_capacity < self.len {
             return Err("New capacity cannot be smaller than current length");
         }
@@ -55,8 +67,8 @@ impl<T> CircularBuffer<T> {
         new_buffer.resize_with(new_capacity, || None);
         let capacity = self.get_capacity();
         let mut old_head = self.head;
-        for i in 0..self.len{
-            if let Some(element) = self.buffer[old_head % capacity].take(){
+        for i in 0..self.len {
+            if let Some(element) = self.buffer[old_head % capacity].take() {
                 new_buffer[i] = Some(element);
             }
             old_head = (old_head + 1) % capacity;
