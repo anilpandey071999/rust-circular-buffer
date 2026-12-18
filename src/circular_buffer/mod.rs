@@ -1,7 +1,7 @@
 pub struct CircularBuffer<T>{
     head: usize,
     len: usize,
-    capacity: usize,
+    // capacity: usize,
     buffer: Vec<Option<T>>
 }
 
@@ -12,19 +12,20 @@ impl<T> CircularBuffer<T> {
         Self{
             head: 0,
             len:0,
-            capacity,
+            // capacity,
             buffer: vec_data
         }
     }
 
-    pub fn is_full(&self) -> bool { self.capacity == self.len}
+    fn get_capacity(&self) -> usize { self.buffer.len() }
+    pub fn is_full(&self) -> bool { self.get_capacity() == self.len}
     pub fn is_empty(&self) -> bool { self.len == 0 }
 
     pub fn push(&mut self, element: T) -> Result<(), T> {
         if self.is_full() {
             return Err(element);
         }
-        let tail_index = (self.head + self.len) % self.capacity;
+        let tail_index = (self.head + self.len) % self.get_capacity();
         self.buffer[tail_index] = Some(element);
         self.len += 1;
         Ok(())
@@ -36,8 +37,39 @@ impl<T> CircularBuffer<T> {
         }
         let val = self.buffer[self.head].take();
         self.len -= 1;
-        self.head = (self.head + 1) % self.capacity;
+        self.head = (self.head + 1) % self.get_capacity();
         val
+    }
+
+    pub fn reserve(&mut self, new_capacity: usize) -> Result<(), &str>{
+        if new_capacity < self.len {
+            return Err("New capacity cannot be smaller than current length");
+        }
+
+        if new_capacity <= self.get_capacity() {
+            return Ok(());
+        }
+        // 1. new create new vec
+        let mut new_ring_buffer: CircularBuffer<T> = CircularBuffer::new(new_capacity);
+        // 2. fill it up
+        let capacity = self.get_capacity();
+        let mut old_head = self.head;
+        for i in 0..self.len{
+            if let Some(element) =  self.buffer[old_head % capacity].take(){
+                 // let _ = new_ring_buffer.push(element);
+                 new_ring_buffer.buffer[i] =  Some(element);
+                 new_ring_buffer.len += 1;
+            }
+            old_head = (old_head + 1) % capacity;
+        }
+        // 3. shift all the element from the old to new with same head and len unchange
+        if new_ring_buffer.len == self.len {
+            self.head = 0;
+            self.buffer = new_ring_buffer.buffer;
+            return Ok(());
+        }
+
+        Err("Failed to size!!")
     }
 }
 
@@ -98,5 +130,24 @@ use super::*;
         assert_eq!(queue.pop(), Some(6));
 
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_resize() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 0..5 {
+            queue.push(i).unwrap();
+        }
+
+        queue.pop();
+        queue.pop();
+
+        assert_eq!(queue.head, 2);
+
+        queue.reserve(10).unwrap();
+
+        assert_eq!(queue.head, 0);
+        assert_eq!(queue.len, 3);
     }
 }
