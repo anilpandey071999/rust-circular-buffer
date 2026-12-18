@@ -83,6 +83,8 @@ impl<T> CircularBuffer<T> {
 mod tests {
     use super::*;
 
+    use proptest::prelude::*;
+    use std::collections::VecDeque;
     // --------------------------------------------------
     // 1. CONSTRUCTION
     // --------------------------------------------------
@@ -520,6 +522,61 @@ mod tests {
             queue.pop();
 
             assert!(queue.len <= queue.get_capacity());
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn circular_buffer_matches_vecdeque(
+            capacity in 0usize..20,
+            operations in prop::collection::vec(
+                (0u8..3, 0i32..1000, 0i32..1000),
+                0..500
+            )
+        ){
+            let mut actual = CircularBuffer::new(capacity);
+            let mut expected = VecDeque::new();
+
+            for (operation, value, reserve) in operations{
+                match operation {
+                    0 => {
+                        let _ = actual.push(value);
+                        expected.push_back(value);
+                    }
+                    1 => {
+                        let actual_value = actual.pop();
+                        let expected_value = expected.pop_front();
+
+                        prop_assert_eq!(actual_value, expected_value);
+                    }
+                    2 => {
+                        let old_len = actual.len;
+                        let result =  actual.reserve(value as usize);
+                        if value < old_len as i32 {
+                            prop_assert!(result.is_err())
+                        } else {
+                            prop_assert!(result.is_ok());
+                        }
+                    }
+
+                    _ => unreachable!()
+                }
+
+                prop_assert_eq!(
+                    (0..actual.len)
+                        .map(|i| {
+                            let index = (actual.head + i) % actual.get_capacity();
+                            actual.buffer[index].as_ref().copied()
+                        }).collect::<Vec<_>>(),
+                    expected.iter().copied().map(Some).collect::<Vec<_>>()
+                );
+                prop_assert_eq!(
+                    actual.buffer.iter().filter(|slot| slot.is_some()).count(),
+                    actual.len
+                );
+                prop_assert_eq!(actual.len, expected.len());
+                prop_assert!(actual.len <= actual.get_capacity());
+            }
         }
     }
 }
