@@ -25,15 +25,10 @@ impl<T> CircularBuffer<T> {
         self.len == 0
     }
 
+    #[inline(always)]
     pub fn push(&mut self, element: T) -> Result<(), T> {
         if self.is_full() {
-            let new_capacity = self
-                .get_capacity()
-                .checked_mul(2)
-                .unwrap_or(usize::MAX)
-                .max(1);
-            if let Err(err) = self.reserve(new_capacity) {
-                eprintln!("{err}");
+            if let Err(_err) = self.grow() {
                 return Err(element);
             }
         }
@@ -44,6 +39,21 @@ impl<T> CircularBuffer<T> {
         }
         self.buffer[tail_index] = Some(element);
         self.len += 1;
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) -> Result<(), &'static str> {
+        let new_capacity = self
+            .get_capacity()
+            .checked_mul(2)
+            .unwrap_or(usize::MAX)
+            .max(1);
+        if let Err(err) = self.reserve(new_capacity) {
+            eprintln!("{err}");
+            return Err("Failed to grow {err}");
+        }
         Ok(())
     }
 
@@ -558,7 +568,7 @@ mod tests {
                     }
                     2 => {
                         let old_len = actual.len;
-                        let result =  actual.reserve(value as usize);
+                        let result =  actual.reserve(reserve as usize);
                         if value < old_len as i32 {
                             prop_assert!(result.is_err())
                         } else {

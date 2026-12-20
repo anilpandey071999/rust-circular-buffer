@@ -9,7 +9,8 @@
 /// head will new insert
 ///
 ///
-mod circular_buffer;
+#[allow(unused)]
+use rust_circular_buffer::CircularBuffer;
 
 fn main() {
     println!("Hello, world!");
