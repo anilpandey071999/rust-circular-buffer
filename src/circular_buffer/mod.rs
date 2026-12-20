@@ -37,7 +37,11 @@ impl<T> CircularBuffer<T> {
                 return Err(element);
             }
         }
-        let tail_index = (self.head + self.len) % self.get_capacity();
+        let capacity = self.get_capacity();
+        let mut tail_index = self.head + self.len;
+        if tail_index >= capacity {
+            tail_index -= capacity;
+        }
         self.buffer[tail_index] = Some(element);
         self.len += 1;
         Ok(())
@@ -49,7 +53,10 @@ impl<T> CircularBuffer<T> {
         }
         let val = self.buffer[self.head].take();
         self.len -= 1;
-        self.head = (self.head + 1) % self.get_capacity();
+        self.head += 1;
+        if self.head == self.get_capacity() {
+            self.head = 0;
+        }
         val
     }
 
