@@ -775,7 +775,7 @@ mod tests {
                     2 => {
                         let old_len = actual.len;
                         let result =  actual.reserve(reserve as usize);
-                        if value < old_len as i32 {
+                        if reserve < old_len as i32 {
                             prop_assert!(result.is_err())
                         } else {
                             prop_assert!(result.is_ok());
