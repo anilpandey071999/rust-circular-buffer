@@ -1,10 +1,22 @@
+use std::fmt::Debug;
+
+#[derive(Debug)]
 pub struct CircularBuffer<T> {
     head: usize,
     len: usize,
     buffer: Vec<Option<T>>,
 }
 
-impl<T> CircularBuffer<T> {
+pub struct CircularBufferIter<'a, T> {
+    buffer: &'a CircularBuffer<T>,
+    position: usize,
+    remaining: usize,
+}
+
+impl<T> CircularBuffer<T>
+where
+    T: Debug,
+{
     pub fn new(capacity: usize) -> Self {
         let mut vec_data = Vec::with_capacity(capacity);
         vec_data.resize_with(capacity, || None);
@@ -93,6 +105,46 @@ impl<T> CircularBuffer<T> {
         self.head = 0;
         self.buffer = new_buffer;
         Ok(())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.buffer
+            .iter()
+            .cycle()
+            .skip(self.head)
+            .take(self.len)
+            .filter_map(|item| item.as_ref())
+    }
+}
+
+impl<'a, T> Iterator for CircularBufferIter<'a, T> {
+    type Item = &'a T;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let value = self.buffer.buffer[self.position].as_ref();
+        self.position += 1;
+        if self.position >= self.buffer.buffer.len() {
+            self.position = 0;
+        }
+        self.remaining -= 1;
+        value
+    }
+}
+
+impl<'a, T> IntoIterator for &'a CircularBuffer<T> {
+    type Item = &'a T;
+
+    type IntoIter = CircularBufferIter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        CircularBufferIter {
+            buffer: self,
+            position: self.head,
+            remaining: self.len,
+        }
     }
 }
 
@@ -540,6 +592,160 @@ mod tests {
 
             assert!(queue.len <= queue.get_capacity());
         }
+    }
+
+    #[test]
+    fn test_iter_wrap_around() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 0..=4 {
+            queue.push(i).unwrap();
+        }
+        assert_eq!(
+            queue.iter().copied().collect::<Vec<i32>>(),
+            vec![0, 1, 2, 3, 4]
+        );
+        assert_eq!(queue.pop(), Some(0));
+
+        queue.push(5).unwrap();
+
+        assert_eq!(
+            queue.iter().copied().collect::<Vec<i32>>(),
+            vec![1, 2, 3, 4, 5]
+        );
+    }
+
+    #[test]
+    fn test_into_iter_basic() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 1..=5 {
+            queue.push(i).unwrap();
+        }
+
+        let values: Vec<i32> = (&queue).into_iter().copied().collect();
+
+        assert_eq!(values, vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn test_into_iter_empty() {
+        let queue: CircularBuffer<i32> = CircularBuffer::new(5);
+
+        let mut iter = (&queue).into_iter();
+
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_iterator_next_progression() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 10..=14 {
+            queue.push(i).unwrap();
+        }
+
+        let mut iter = (&queue).into_iter();
+
+        assert_eq!(iter.next(), Some(&10));
+        assert_eq!(iter.next(), Some(&11));
+        assert_eq!(iter.next(), Some(&12));
+        assert_eq!(iter.next(), Some(&13));
+        assert_eq!(iter.next(), Some(&14));
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_into_iter_wraparound() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 1..=5 {
+            queue.push(i).unwrap();
+        }
+
+        queue.pop();
+        queue.pop();
+
+        queue.push(6).unwrap();
+        queue.push(7).unwrap();
+
+        let values: Vec<i32> = (&queue).into_iter().copied().collect();
+
+        assert_eq!(values, vec![3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn test_iterator_multiple_next_after_wraparound() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 1..=5 {
+            queue.push(i).unwrap();
+        }
+
+        queue.pop();
+        queue.pop();
+
+        queue.push(6).unwrap();
+        queue.push(7).unwrap();
+
+        let mut iter = (&queue).into_iter();
+
+        assert_eq!(iter.next(), Some(&3));
+        assert_eq!(iter.next(), Some(&4));
+        assert_eq!(iter.next(), Some(&5));
+        assert_eq!(iter.next(), Some(&6));
+        assert_eq!(iter.next(), Some(&7));
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn test_iterator_does_not_modify_buffer() {
+        let mut queue = CircularBuffer::new(5);
+
+        for i in 1..=3 {
+            queue.push(i).unwrap();
+        }
+
+        let _values: Vec<i32> = (&queue).into_iter().copied().collect();
+
+        assert_eq!(queue.len, 3);
+        assert_eq!(queue.pop(), Some(1));
+        assert_eq!(queue.pop(), Some(2));
+        assert_eq!(queue.pop(), Some(3));
+    }
+
+    #[test]
+    fn test_iterator_non_clone_type() {
+        #[derive(Debug)]
+        struct User {
+            id: u32,
+        }
+
+        let mut queue = CircularBuffer::new(3);
+
+        queue.push(User { id: 10 }).unwrap();
+        queue.push(User { id: 20 }).unwrap();
+
+        let ids: Vec<u32> = (&queue).into_iter().map(|user| user.id).collect();
+
+        assert_eq!(ids, vec![10, 20]);
+    }
+
+    #[test]
+    fn test_for_loop_ring_buffer() {
+        let mut c = CircularBuffer::new(7);
+        for i in 0..5 {
+            c.push(i).unwrap();
+        }
+
+        let mut i = 0;
+        for c_value in &c {
+            assert_eq!(c_value, &i);
+            i += 1;
+        }
+
+        assert_eq!(i, 5);
     }
 
     proptest! {
