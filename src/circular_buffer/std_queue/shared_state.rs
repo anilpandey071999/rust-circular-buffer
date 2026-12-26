@@ -6,8 +6,14 @@ use std::{
 use crate::CircularBuffer;
 
 #[derive(Debug)]
+struct QueueState<T> {
+    buffer: CircularBuffer<T>,
+    is_shutdown: bool,
+}
+
+#[derive(Debug)]
 struct SharedState<T> {
-    buffer: Mutex<CircularBuffer<T>>,
+    buffer: Mutex<QueueState<T>>,
     not_full: Condvar,
     not_empty: Condvar,
 }
@@ -23,17 +29,32 @@ impl<T: Debug> Producer<T> {
             .buffer
             .lock()
             .map_err(|err| format!("lock got poisoned:{}", err))?;
-        while circular_buffer_guard.is_full() {
+        while circular_buffer_guard.buffer.is_full() && !circular_buffer_guard.is_shutdown {
             circular_buffer_guard = self
                 .shread
                 .not_full
                 .wait(circular_buffer_guard)
                 .map_err(|err| format!("lock got poisoned:{}", err))?;
         }
-        if let Err(err) = circular_buffer_guard.push(value) {
+        if circular_buffer_guard.is_shutdown {
+            return Err("buffer is shutdown not accepting more element".to_string());
+        }
+        if let Err(err) = circular_buffer_guard.buffer.push(value) {
             return Err(format!("failed to add to the queue : {:?}", err));
         }
         self.shread.not_empty.notify_one();
+        Ok(())
+    }
+
+    pub fn shut_down(&self) -> Result<(), String> {
+        let status = &mut self
+            .shread
+            .buffer
+            .lock()
+            .map_err(|err| format!("lock got poisoned:{}", err))?;
+        status.is_shutdown = true;
+        self.shread.not_empty.notify_all();
+        self.shread.not_full.notify_all();
         Ok(())
     }
 }
@@ -57,17 +78,19 @@ impl<T: Debug> Consumer<T> {
             .buffer
             .lock()
             .map_err(|err| format!("lock got poisoned:{}", err))?;
-        while circular_buffer_guard.is_empty() {
+        while circular_buffer_guard.buffer.is_empty() {
             circular_buffer_guard = self
                 .shread
                 .not_empty
                 .wait(circular_buffer_guard)
                 .map_err(|err| format!("lock got poisoned:{}", err))?;
         }
-        let a = circular_buffer_guard.pop();
-        // circular_buffer_guard.buffer
+        let element = match circular_buffer_guard.buffer.pop() {
+            Some(element) => element,
+            None => return Err("empty".to_string()),
+        };
         self.shread.not_full.notify_one();
-        Ok(a.unwrap())
+        Ok(element)
     }
 }
 
@@ -82,7 +105,10 @@ pub struct RingBufferQueueStd;
 
 impl RingBufferQueueStd {
     pub fn channel<T: Debug>(capacity: usize) -> (Producer<T>, Consumer<T>) {
-        let buffer: CircularBuffer<T> = CircularBuffer::new(capacity);
+        let buffer: QueueState<T> = QueueState {
+            buffer: CircularBuffer::new(capacity),
+            is_shutdown: false,
+        };
         let shared_state = Arc::new(SharedState {
             buffer: Mutex::new(buffer),
             not_empty: Condvar::new(),
