@@ -378,4 +378,94 @@ mod tests {
 
         assert_eq!(values, vec![10, 20, 30]);
     }
+
+    #[test]
+    fn test_shutdown_producer() {
+        let (producer, _consumer) = RingBufferQueueStd::channel(10);
+
+        for i in 1..5 {
+            producer.produce(i * 10).unwrap();
+        }
+
+        producer.shut_down().unwrap();
+
+        let result = producer.produce(60);
+
+        assert_eq!(
+            result.unwrap_err(),
+            "buffer is shutdown not accepting more element"
+        );
+    }
+
+    #[test]
+    fn test_shutdown_consumer_drains_queue() {
+        let (producer, consumer) = RingBufferQueueStd::channel(10);
+
+        for i in 1..5 {
+            producer.produce(i * 10).unwrap();
+        }
+
+        producer.shut_down().unwrap();
+
+        for i in 1..5 {
+            assert_eq!(consumer.consume().unwrap(), i * 10);
+        }
+
+        assert!(consumer.consume().is_err());
+    }
+
+    #[test]
+    fn test_shutdown_empty_consumer() {
+        let (producer, consumer) = RingBufferQueueStd::channel::<i32>(10);
+
+        producer.shut_down().unwrap();
+
+        assert!(consumer.consume().is_err());
+    }
+
+    #[test]
+    fn test_shutdown_wakes_waiting_consumer() {
+        use std::thread;
+        use std::time::Duration;
+
+        let (producer, consumer) = RingBufferQueueStd::channel::<i32>(10);
+
+        let handle = thread::spawn(move || consumer.consume());
+
+        thread::sleep(Duration::from_millis(100));
+
+        producer.shut_down().unwrap();
+
+        let result = handle.join().unwrap();
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_shutdown_wakes_waiting_producer() {
+        use std::thread;
+        use std::time::Duration;
+
+        let (producer, consumer) = RingBufferQueueStd::channel(1);
+
+        producer.produce(10).unwrap();
+
+        let producer_clone = producer.clone();
+
+        let handle = thread::spawn(move || producer_clone.produce(20));
+
+        thread::sleep(Duration::from_millis(100));
+
+        producer.shut_down().unwrap();
+
+        let result = handle.join().unwrap();
+
+        assert!(result.is_err());
+
+        // Existing item should still be available.
+        assert_eq!(consumer.consume().unwrap(), 10);
+
+        // Queue is now empty and shut down.
+        assert!(consumer.consume().is_err());
+    }
 }
