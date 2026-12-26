@@ -47,7 +47,7 @@ impl<T: Debug> Producer<T> {
     }
 
     pub fn shut_down(&self) -> Result<(), String> {
-        let status = &mut self
+        let mut status = self
             .shread
             .buffer
             .lock()
@@ -78,12 +78,15 @@ impl<T: Debug> Consumer<T> {
             .buffer
             .lock()
             .map_err(|err| format!("lock got poisoned:{}", err))?;
-        while circular_buffer_guard.buffer.is_empty() {
+        while circular_buffer_guard.buffer.is_empty() && !circular_buffer_guard.is_shutdown {
             circular_buffer_guard = self
                 .shread
                 .not_empty
                 .wait(circular_buffer_guard)
                 .map_err(|err| format!("lock got poisoned:{}", err))?;
+        }
+        if circular_buffer_guard.is_shutdown && circular_buffer_guard.buffer.len == 0 {
+            return Err("consumer has processed the queue now shutdown".to_string());
         }
         let element = match circular_buffer_guard.buffer.pop() {
             Some(element) => element,
