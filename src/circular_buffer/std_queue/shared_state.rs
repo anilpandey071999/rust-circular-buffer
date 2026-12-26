@@ -9,6 +9,7 @@ use crate::CircularBuffer;
 struct QueueState<T> {
     buffer: CircularBuffer<T>,
     is_shutdown: bool,
+    producer_count: usize,
 }
 
 #[derive(Debug)]
@@ -61,8 +62,30 @@ impl<T: Debug> Producer<T> {
 
 impl<T> Clone for Producer<T> {
     fn clone(&self) -> Self {
+        let mut state = self
+            .shread
+            .buffer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.producer_count += 1;
         Self {
             shread: Arc::clone(&self.shread),
+        }
+    }
+}
+
+impl<T> Drop for Producer<T> {
+    fn drop(&mut self) {
+        let mut state = self
+            .shread
+            .buffer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.producer_count -= 1;
+
+        if state.producer_count == 0 {
+            state.is_shutdown = true;
+            self.shread.not_empty.notify_all();
         }
     }
 }
@@ -111,6 +134,7 @@ impl RingBufferQueueStd {
         let buffer: QueueState<T> = QueueState {
             buffer: CircularBuffer::new(capacity),
             is_shutdown: false,
+            producer_count: 1,
         };
         let shared_state = Arc::new(SharedState {
             buffer: Mutex::new(buffer),
@@ -467,5 +491,34 @@ mod tests {
 
         // Queue is now empty and shut down.
         assert!(consumer.consume().is_err());
+    }
+
+    #[test]
+    fn test_drop_one_producer() {
+        let (producer, consumer) = RingBufferQueueStd::channel(5);
+
+        let producer2 = producer.clone();
+
+        drop(producer);
+
+        producer2.produce(100).unwrap();
+
+        assert_eq!(consumer.consume().unwrap(), 100);
+    }
+
+    #[test]
+    fn test_drop_last_producer_wakes_consumer() {
+        use std::thread;
+        use std::time::Duration;
+
+        let (producer, consumer) = RingBufferQueueStd::channel::<i32>(5);
+
+        let handle = thread::spawn(move || consumer.consume());
+
+        thread::sleep(Duration::from_millis(100));
+
+        drop(producer);
+
+        assert!(handle.join().unwrap().is_err());
     }
 }
