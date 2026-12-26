@@ -78,16 +78,10 @@ impl<T> Clone for Consumer<T> {
         }
     }
 }
-pub struct RingBufferQueueStd<T> {
-    _producer: Producer<T>,
-    _consumer: Consumer<T>,
-}
+pub struct RingBufferQueueStd;
 
-impl<T> RingBufferQueueStd<T>
-where
-    T: Debug,
-{
-    pub fn channel(capacity: usize) -> (Producer<T>, Consumer<T>) {
+impl RingBufferQueueStd {
+    pub fn channel<T: Debug>(capacity: usize) -> (Producer<T>, Consumer<T>) {
         let buffer: CircularBuffer<T> = CircularBuffer::new(capacity);
         let shared_state = Arc::new(SharedState {
             buffer: Mutex::new(buffer),
