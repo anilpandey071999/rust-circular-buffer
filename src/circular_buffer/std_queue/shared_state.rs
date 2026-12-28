@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Condvar, Mutex},
 };
 
-use crate::CircularBuffer;
+use crate::{CircularBuffer, circular_buffer::std_queue::error::QueueError};
 
 #[derive(Debug)]
 struct QueueState<T> {
@@ -24,35 +24,23 @@ pub struct Producer<T> {
 }
 
 impl<T: Debug> Producer<T> {
-    pub fn produce(&self, value: T) -> Result<(), String> {
-        let mut circular_buffer_guard = self
-            .shread
-            .buffer
-            .lock()
-            .map_err(|err| format!("lock got poisoned:{}", err))?;
+    pub fn produce(&self, value: T) -> Result<(), QueueError> {
+        let mut circular_buffer_guard = self.shread.buffer.lock()?;
         while circular_buffer_guard.buffer.is_full() && !circular_buffer_guard.is_shutdown {
-            circular_buffer_guard = self
-                .shread
-                .not_full
-                .wait(circular_buffer_guard)
-                .map_err(|err| format!("lock got poisoned:{}", err))?;
+            circular_buffer_guard = self.shread.not_full.wait(circular_buffer_guard)?;
         }
         if circular_buffer_guard.is_shutdown {
-            return Err("buffer is shutdown not accepting more element".to_string());
+            return Err(QueueError::Shutdown);
         }
-        if let Err(err) = circular_buffer_guard.buffer.push(value) {
-            return Err(format!("failed to add to the queue : {:?}", err));
+        if let Err(_err) = circular_buffer_guard.buffer.push(value) {
+            return Err(QueueError::Shutdown);
         }
         self.shread.not_empty.notify_one();
         Ok(())
     }
 
-    pub fn shut_down(&self) -> Result<(), String> {
-        let mut status = self
-            .shread
-            .buffer
-            .lock()
-            .map_err(|err| format!("lock got poisoned:{}", err))?;
+    pub fn shut_down(&self) -> Result<(), QueueError> {
+        let mut status = self.shread.buffer.lock()?;
         status.is_shutdown = true;
         self.shread.not_empty.notify_all();
         self.shread.not_full.notify_all();
@@ -62,12 +50,12 @@ impl<T: Debug> Producer<T> {
 
 impl<T> Clone for Producer<T> {
     fn clone(&self) -> Self {
-        let mut state = self
-            .shread
-            .buffer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.producer_count += 1;
+        {
+            let mut state = self.shread.buffer.lock().unwrap_or_else(|p| p.into_inner());
+
+            state.producer_count += 1;
+        }
+
         Self {
             shread: Arc::clone(&self.shread),
         }
@@ -95,26 +83,18 @@ pub struct Consumer<T> {
 }
 
 impl<T: Debug> Consumer<T> {
-    pub fn consume(&self) -> Result<T, String> {
-        let mut circular_buffer_guard = self
-            .shread
-            .buffer
-            .lock()
-            .map_err(|err| format!("lock got poisoned:{}", err))?;
+    pub fn consume(&self) -> Result<T, QueueError> {
+        let mut circular_buffer_guard = self.shread.buffer.lock()?;
         while circular_buffer_guard.buffer.is_empty() && !circular_buffer_guard.is_shutdown {
-            circular_buffer_guard = self
-                .shread
-                .not_empty
-                .wait(circular_buffer_guard)
-                .map_err(|err| format!("lock got poisoned:{}", err))?;
+            circular_buffer_guard = self.shread.not_empty.wait(circular_buffer_guard)?;
         }
         if circular_buffer_guard.is_shutdown && circular_buffer_guard.buffer.len == 0 {
-            return Err("consumer has processed the queue now shutdown".to_string());
+            return Err(QueueError::Disconnected);
         }
-        let element = match circular_buffer_guard.buffer.pop() {
-            Some(element) => element,
-            None => return Err("empty".to_string()),
-        };
+        let element = circular_buffer_guard
+            .buffer
+            .pop()
+            .ok_or(QueueError::Disconnected)?;
         self.shread.not_full.notify_one();
         Ok(element)
     }
@@ -415,10 +395,7 @@ mod tests {
 
         let result = producer.produce(60);
 
-        assert_eq!(
-            result.unwrap_err(),
-            "buffer is shutdown not accepting more element"
-        );
+        assert_eq!(result.unwrap_err(), QueueError::Shutdown);
     }
 
     #[test]
@@ -520,5 +497,22 @@ mod tests {
         drop(producer);
 
         assert!(handle.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn test_last_producer_drop_drains_pending_items() {
+        let (producer, consumer) = RingBufferQueueStd::channel(5);
+
+        producer.produce(10).unwrap();
+        producer.produce(20).unwrap();
+        producer.produce(30).unwrap();
+
+        drop(producer);
+
+        assert_eq!(consumer.consume().unwrap(), 10);
+        assert_eq!(consumer.consume().unwrap(), 20);
+        assert_eq!(consumer.consume().unwrap(), 30);
+
+        assert!(consumer.consume().is_err());
     }
 }
