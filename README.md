@@ -1,240 +1,199 @@
-# Rust Circular Buffer
+# Rust Queue
 
-A generic, dynamically growing circular buffer implemented in Rust, with iterator support and a thread-safe producer-consumer queue built using `Arc`, `Mutex`, and `Condvar`.
+A Rust library exploring the design and implementation of efficient, concurrent, and reusable queue data structures.
 
-This project explores Rust ownership, memory management, iterators, synchronization primitives, concurrency, and performance benchmarking.
+The project focuses on understanding the engineering behind concurrent data structures: memory management, synchronization, ownership, thread safety, performance, and API design.
 
-## Features
+## Project Goals
 
-### 1. Circular Buffer
+Build a reusable Rust library that provides multiple queue implementations with clearly documented concurrency guarantees and performance characteristics.
 
-A generic FIFO data structure backed by a `Vec<Option<T>>`.
+The long-term objective is to provide:
 
-- Generic implementation supporting different data types.
-- O(1) push and pop under normal conditions.
-- Automatic capacity growth when the buffer is full.
-- Configurable initial capacity.
-- FIFO ordering.
-- Wraparound indexing.
-- Supports non-`Clone` types.
-
-### 2. Iterator Support
-
-Custom iterator implementation for traversing the circular buffer.
-
-- Implements `Iterator` for `CircularBufferIter`.
-- Implements `IntoIterator` for `&CircularBuffer<T>`.
-- Supports Rust's native `for` loop syntax.
-- Handles wraparound while iterating.
-- Does not modify the underlying buffer.
-
-Example:
-
-```rust
-let mut buffer = CircularBuffer::new(5);
-
-for i in 1..=5 {
-    buffer.push(i).unwrap();
-}
-
-// Borrowed iteration
-for value in &buffer {
-    println!("{value}");
-}
-
-// Collect values
-let values: Vec<_> = buffer.iter().copied().collect();
-```
-
-### 3. Thread-Safe Producer-Consumer Queue
-
-A concurrent queue built on top of the circular buffer.
-
-The implementation uses:
-
-| Primitive | Responsibility                                   |
-| --------- | ------------------------------------------------ |
-| `Arc`     | Shared ownership between producers and consumers |
-| `Mutex`   | Protects shared queue state                      |
-| `Condvar` | Coordinates producers and consumers              |
-| `Clone`   | Allows multiple producer and consumer handles    |
-| `Drop`    | Tracks producer handle lifecycle                 |
-
-**Producer**
-
-- Inserts elements into the queue.
-- Waits when the queue is full.
-- Wakes consumers when an element is produced.
-- Supports explicit shutdown.
-
-**Consumer**
-
-- Removes elements from the queue.
-- Waits when the queue is empty.
-- Wakes producers when an element is consumed.
-- Drains remaining elements after shutdown.
-
-### 4. Shutdown Handling
-
-The queue supports explicit shutdown.
-
-Expected behaviour:
-
-- Producers cannot insert new elements after shutdown.
-- Waiting producers and consumers are notified.
-- Consumers can drain remaining elements.
-- Consumers receive an error when the queue is shut down and empty.
-
-Automatic shutdown based on the lifecycle of all producer and consumer handles is an area for further development.
+- Efficient ring-buffer based storage.
+- Blocking producer-consumer queues.
+- Lock-free concurrent queues.
+- Async-compatible producer-consumer APIs.
+- Configurable queue capacity and behaviour.
+- Comprehensive correctness and concurrency testing.
+- Reproducible performance benchmarks.
 
 ## Architecture
 
-```text
-                RingBufferQueueStd
-                         |
-                   SharedState<T>
-                         |
-              Arc<Mutex<QueueState<T>>>
-                         |
-               +---------+---------+
-               |                   |
-           Producer              Consumer
-               |                   |
-           produce()            consume()
-               |                   |
-               +---------+---------+
-                         |
-                   CircularBuffer
-                         |
-                    Vec<Option<T>>
-```
-
-Synchronization:
+The library separates storage primitives from concurrency implementations.
 
 ```text
-Producer                     Consumer
-   |                             |
-   | acquire Mutex               |
-   |                             |
-   | wait if full                | wait if empty
-   |                             |
-   | push(element)               | pop(element)
-   |                             |
-   | notify not_empty            | notify not_full
-   |                             |
-   +--------- release Mutex -----+
+src/
+├── circular_buffer/
+│   ├── blocking_queue/
+│   │   ├── error.rs
+│   │   ├── mod.rs
+│   │   └── shared_state.rs
+│   ├── iter.rs
+│   ├── mod.rs
+│   └── ring_buffer.rs
+├── lib.rs
+└── main.rs
+
+benches/
+└── circular_buffer.rs
 ```
 
-## Testing
+### Components
 
-The project includes unit tests for circular buffer behaviour and concurrent queue operations.
+| Component       | Responsibility                               | Status      |
+| --------------- | -------------------------------------------- | ----------- |
+| Ring Buffer     | Generic circular storage with dynamic growth | Implemented |
+| Iterator        | Iterate over buffer elements                 | Implemented |
+| Blocking Queue  | Concurrent producer-consumer queue           | Implemented |
+| Lock-free Queue | Atomic-based concurrent queue                | Planned     |
+| Async Queue     | Async producer-consumer operations           | Planned     |
+| Metrics         | Queue performance and operational statistics | Planned     |
 
-Run the complete test suite:
+## Implemented Features
+
+### 1. Generic Circular Buffer
+
+A generic circular buffer implemented using Rust's ownership model.
+
+Features:
+
+- Generic storage supporting different value types.
+- FIFO ordering.
+- Dynamic capacity growth.
+- Wraparound indexing.
+- Push and pop operations.
+- Custom iterator implementation.
+- Support for non-`Clone` values.
+
+### 2. Blocking Producer-Consumer Queue
+
+A concurrent queue built using:
+
+- `Arc` for shared ownership.
+- `Mutex` for synchronized access.
+- `Condvar` for coordinating producers and consumers.
+
+Features:
+
+- Multiple producers.
+- Multiple consumers.
+- Bounded queue behaviour.
+- Producers wait when the queue is full.
+- Consumers wait when the queue is empty.
+- Shutdown support.
+- Producer lifecycle tracking.
+- Queue disconnection handling.
+
+## Planned Implementations
+
+### Lock-free Queue
+
+A separate bounded concurrent queue implementation based on atomic synchronization.
+
+The intended design will explore:
+
+- Atomic read and write positions.
+- Per-slot sequence numbers.
+- Compare-and-exchange operations.
+- Acquire and release memory ordering.
+- Safe ownership transfer between producers and consumers.
+- MPMC concurrency.
+- Lock-free progress guarantees.
+
+The implementation will be evaluated independently from the blocking queue.
+
+### Async Queue
+
+An asynchronous producer-consumer implementation designed to integrate with Rust async runtimes.
+
+Planned capabilities:
+
+- Async send and receive.
+- Backpressure.
+- Capacity management.
+- Cancellation-safe operations.
+- Graceful shutdown.
+
+## Engineering and Quality Goals
+
+Correctness and performance are first-class goals.
+
+### Testing
+
+- Unit tests for storage operations.
+- Boundary and wraparound tests.
+- Producer-consumer integration tests.
+- Multi-threaded stress tests.
+- Property-based testing.
+- Concurrency model checking with Loom.
+
+### Benchmarking
+
+Use Criterion to measure:
+
+- Push/pop throughput.
+- Producer-consumer throughput.
+- Single-threaded and multi-threaded performance.
+- Different queue capacities.
+- Contention under concurrent workloads.
+- Latency and throughput comparisons.
+
+Planned comparisons against established implementations such as:
+
+- `std::sync::mpsc`
+- `crossbeam-channel`
+- Tokio channels
+
+### Documentation
+
+Document:
+
+- Public API contracts.
+- Thread-safety guarantees.
+- Blocking and non-blocking semantics.
+- Memory ordering decisions.
+- Concurrency design.
+- Benchmark methodology.
+- Architectural trade-offs.
+
+## Design Principles
+
+1. **Separation of concerns:** Storage and synchronization should remain independent.
+2. **Explicit guarantees:** APIs must clearly communicate blocking, non-blocking and lock-free behaviour.
+3. **Memory safety:** Avoid unsafe code unless necessary and thoroughly justified.
+4. **Correctness before optimization:** Establish correctness before pursuing performance.
+5. **Measurable performance:** Benchmark against established implementations.
+6. **Reusable APIs:** Design the library for external consumers rather than only internal examples.
+
+## Development
+
+Run tests:
 
 ```bash
 cargo test
 ```
 
-Important test scenarios include:
-
-**Circular Buffer**
-
-- Basic push and pop.
-- FIFO ordering.
-- Wraparound.
-- Automatic growth.
-- Reserve and capacity management.
-- Iterator behaviour.
-- Non-Clone elements.
-- Property-based testing against `VecDeque`.
-
-**Concurrent Queue**
-
-- Basic producer-consumer operations.
-- Producer blocking when full.
-- Consumer blocking when empty.
-- Multiple producers and consumers.
-- Capacity-one queue.
-- Multiple waiting consumers.
-- Shutdown behaviour.
-- Waking blocked producers and consumers during shutdown.
-- Processing 1,000 elements.
-
-## Benchmarking
-
-The project uses Criterion for performance benchmarking against Rust's standard library `VecDeque`.
-
 Run benchmarks:
 
 ```bash
-cargo bench --bench circular_buffer
+cargo bench
 ```
 
-Benchmark scenarios:
+Build documentation:
 
-| Benchmark        | Description                                  |
-| ---------------- | -------------------------------------------- |
-| `push_pop`       | Repeated insertion and removal               |
-| `steady_state`   | Repeated operations on an established buffer |
-| `VecDeque`       | Standard library baseline                    |
-| `CircularBuffer` | Custom implementation                        |
-
-Benchmark results depend on hardware, compiler version, optimization settings, and system load.
-
-## Project Structure
-
-```text
-rust-circular-buffer/
-├── src/
-│   ├── circular_buffer/
-│   │   ├── ring_buffer.rs
-│   │   └── std_queue/
-│   │       └── shared_state.rs
-│   ├── lib.rs
-│   └── main.rs
-├── benches/
-│   └── circular_buffer.rs
-├── Cargo.toml
-└── README.md
+```bash
+cargo doc --no-deps --open
 ```
 
-## Technologies
+## Current Status
 
-- Rust
-- Standard Library (`std::sync`)
-- Arc
-- Mutex
-- Condvar
-- Iterator and IntoIterator traits
-- Criterion
-- Proptest
+The generic circular buffer, iterator and blocking producer-consumer queue are implemented.
 
-## Learning Objectives
+The next major milestone is the design and implementation of a bounded lock-free MPMC queue.
 
-This project is also an exercise in understanding:
+This is an evolving systems programming project focused on practical Rust concurrency, data structure design and performance engineering.
 
-1. Ownership and borrowing.
-2. Generic data structures.
-3. Trait implementations.
-4. Iterator design.
-5. Shared ownership and synchronization.
-6. Condition variables and thread coordination.
-7. Producer-consumer concurrency patterns.
-8. Benchmarking and compiler optimizations.
-9. Assembly inspection and performance analysis.
+## License
 
-## Future Improvements
-
-- Consumer lifecycle tracking.
-- Automatic channel closure when all producers are dropped.
-- Detecting when all consumers have been dropped.
-- Improved error types instead of `String`.
-- More concurrency stress tests.
-- Performance comparison with other queue implementations.
-- Explore alternative synchronization strategies.
-
----
-
-**Status:** Work in progress.
-
-Built to understand how Rust data structures and concurrent communication primitives work internally, rather than relying entirely on existing implementations.
+MIT OR Apache-2.0
