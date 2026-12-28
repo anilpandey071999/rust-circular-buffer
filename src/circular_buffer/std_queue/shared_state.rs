@@ -3,7 +3,8 @@ use std::{
     sync::{Arc, Condvar, Mutex},
 };
 
-use crate::{CircularBuffer, circular_buffer::std_queue::error::QueueError};
+use crate::CircularBuffer;
+use crate::circular_buffer::std_queue::{QueueError, SendError};
 
 #[derive(Debug)]
 struct QueueState<T> {
@@ -24,18 +25,29 @@ pub struct Producer<T> {
 }
 
 impl<T: Debug> Producer<T> {
-    pub fn produce(&self, value: T) -> Result<(), QueueError> {
-        let mut circular_buffer_guard = self.shread.buffer.lock()?;
-        while circular_buffer_guard.buffer.is_full() && !circular_buffer_guard.is_shutdown {
-            circular_buffer_guard = self.shread.not_full.wait(circular_buffer_guard)?;
+    pub fn produce(&self, value: T) -> Result<(), SendError<T>> {
+        let mut state = match self.shread.buffer.lock() {
+            Ok(guard) => guard,
+            Err(_) => return Err(SendError::LockPoisoned(value)),
+        };
+
+        while state.buffer.is_full() && !state.is_shutdown {
+            state = match self.shread.not_full.wait(state) {
+                Ok(guard) => guard,
+                Err(_) => return Err(SendError::LockPoisoned(value)),
+            };
         }
-        if circular_buffer_guard.is_shutdown {
-            return Err(QueueError::Shutdown);
+
+        if state.is_shutdown {
+            return Err(SendError::Shutdown(value));
         }
-        if let Err(_err) = circular_buffer_guard.buffer.push(value) {
-            return Err(QueueError::Shutdown);
+
+        if let Err(value) = state.buffer.push(value) {
+            return Err(SendError::BufferPushFailed(value));
         }
+
         self.shread.not_empty.notify_one();
+
         Ok(())
     }
 
@@ -84,18 +96,20 @@ pub struct Consumer<T> {
 
 impl<T: Debug> Consumer<T> {
     pub fn consume(&self) -> Result<T, QueueError> {
-        let mut circular_buffer_guard = self.shread.buffer.lock()?;
-        while circular_buffer_guard.buffer.is_empty() && !circular_buffer_guard.is_shutdown {
-            circular_buffer_guard = self.shread.not_empty.wait(circular_buffer_guard)?;
+        let mut state = self.shread.buffer.lock()?;
+
+        while state.buffer.is_empty() && !state.is_shutdown {
+            state = self.shread.not_empty.wait(state)?;
         }
-        if circular_buffer_guard.is_shutdown && circular_buffer_guard.buffer.len == 0 {
+
+        if state.is_shutdown && state.buffer.is_empty() {
             return Err(QueueError::Disconnected);
         }
-        let element = circular_buffer_guard
-            .buffer
-            .pop()
-            .ok_or(QueueError::Disconnected)?;
+
+        let element = state.buffer.pop().ok_or(QueueError::Disconnected)?;
+
         self.shread.not_full.notify_one();
+
         Ok(element)
     }
 }
@@ -395,7 +409,7 @@ mod tests {
 
         let result = producer.produce(60);
 
-        assert_eq!(result.unwrap_err(), QueueError::Shutdown);
+        assert_eq!(result, Err(SendError::Shutdown(60)));
     }
 
     #[test]
