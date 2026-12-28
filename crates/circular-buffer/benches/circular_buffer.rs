@@ -1,5 +1,5 @@
+use circular_buffer::CircularBuffer;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use rust_circular_buffer::CircularBuffer;
 use std::collections::VecDeque;
 use std::hint::black_box;
 
