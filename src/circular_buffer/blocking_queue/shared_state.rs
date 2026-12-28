@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::CircularBuffer;
-use crate::circular_buffer::std_queue::{QueueError, SendError};
+use crate::circular_buffer::blocking_queue::{QueueError, SendError};
 
 #[derive(Debug)]
 struct QueueState<T> {
