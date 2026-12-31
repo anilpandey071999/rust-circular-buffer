@@ -52,6 +52,24 @@ impl<T> LockFreeCircularBuffer<T> {
         self.len.fetch_add(1, Ordering::Release);
         Ok(())
     }
+
+    pub fn pop(&self) -> Option<T> {
+        if self.is_empty() {
+            return None;
+        }
+        let val = unsafe {
+            let element = self.buffer[self.head.load(Ordering::Acquire)]
+                .get()
+                .replace(MaybeUninit::uninit());
+            self.len.fetch_sub(1, Ordering::Release);
+            let head = self.head.load(Ordering::Relaxed);
+            let next_head = (head + 1) % self.get_capacity();
+
+            self.head.store(next_head, Ordering::Relaxed);
+            element.assume_init_read()
+        };
+        Some(val)
+    }
 }
 
 #[cfg(test)]
@@ -91,5 +109,48 @@ mod tests {
 
         assert_eq!(result, Err(30));
         assert_eq!(buffer.len(), 2);
+    }
+
+    #[test]
+    fn test_push_pop_wraparound() {
+        let buffer = LockFreeCircularBuffer::new(3);
+
+        buffer.push(10).unwrap();
+        buffer.push(20).unwrap();
+        buffer.push(30).unwrap();
+
+        assert_eq!(buffer.pop(), Some(10));
+        assert_eq!(buffer.pop(), Some(20));
+
+        buffer.push(40).unwrap();
+        buffer.push(50).unwrap();
+
+        assert_eq!(buffer.pop(), Some(30));
+        assert_eq!(buffer.pop(), Some(40));
+        assert_eq!(buffer.pop(), Some(50));
+
+        assert!(buffer.is_empty());
+    }
+
+    #[test]
+    fn test_push_after_empty_and_wraparound() {
+        let buffer = LockFreeCircularBuffer::new(3);
+    
+        buffer.push(10).unwrap();
+        buffer.push(20).unwrap();
+        buffer.push(30).unwrap();
+    
+        assert_eq!(buffer.pop(), Some(10));
+        assert_eq!(buffer.pop(), Some(20));
+        assert_eq!(buffer.pop(), Some(30));
+    
+        assert!(buffer.is_empty());
+    
+        buffer.push(40).unwrap();
+        buffer.push(50).unwrap();
+    
+        assert_eq!(buffer.pop(), Some(40));
+        assert_eq!(buffer.pop(), Some(50));
+        assert!(buffer.is_empty());
     }
 }
