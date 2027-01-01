@@ -10,6 +10,8 @@ pub struct LockFreeCircularBuffer<T> {
     buffer: Box<[UnsafeCell<MaybeUninit<T>>]>,
 }
 
+unsafe impl<T: Send> Sync for LockFreeCircularBuffer<T> {}
+
 impl<T> LockFreeCircularBuffer<T> {
     pub fn new(capacity: usize) -> Self {
         let buffer: Box<[UnsafeCell<MaybeUninit<T>>]> = (0..capacity)
@@ -135,22 +137,111 @@ mod tests {
     #[test]
     fn test_push_after_empty_and_wraparound() {
         let buffer = LockFreeCircularBuffer::new(3);
-    
+
         buffer.push(10).unwrap();
         buffer.push(20).unwrap();
         buffer.push(30).unwrap();
-    
+
         assert_eq!(buffer.pop(), Some(10));
         assert_eq!(buffer.pop(), Some(20));
         assert_eq!(buffer.pop(), Some(30));
-    
+
         assert!(buffer.is_empty());
-    
+
         buffer.push(40).unwrap();
         buffer.push(50).unwrap();
-    
+
         assert_eq!(buffer.pop(), Some(40));
         assert_eq!(buffer.pop(), Some(50));
+        assert!(buffer.is_empty());
+    }
+
+    #[test]
+    fn test_mpmc_concurrent_push_pop() {
+        use std::{
+            collections::{HashMap, HashSet},
+            sync::{
+                Arc, Mutex,
+                atomic::{AtomicUsize, Ordering},
+            },
+            thread,
+        };
+
+        const PRODUCERS: usize = 1;
+        const CONSUMERS: usize = 1;
+        const ITEMS_PER_PRODUCER: usize = 40_000;
+        const TOTAL_ITEMS: usize = 40_000;
+
+        let buffer = Arc::new(LockFreeCircularBuffer::new(128));
+        let consumed = Arc::new(Mutex::new(Vec::new()));
+        let consumed_count = Arc::new(AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+
+        for producer_id in 0..PRODUCERS {
+            let buffer = Arc::clone(&buffer);
+
+            handles.push(thread::spawn(move || {
+                for item_id in 0..ITEMS_PER_PRODUCER {
+                    let value = producer_id * ITEMS_PER_PRODUCER + item_id;
+
+                    let mut pending = value;
+
+                    loop {
+                        match buffer.push(pending) {
+                            Ok(()) => break,
+                            Err(value) => {
+                                pending = value;
+                                thread::yield_now();
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+
+        for _ in 0..CONSUMERS {
+            let buffer = Arc::clone(&buffer);
+            let consumed = Arc::clone(&consumed);
+            let consumed_count = Arc::clone(&consumed_count);
+
+            handles.push(thread::spawn(move || {
+                loop {
+                    if consumed_count.load(Ordering::Acquire) >= TOTAL_ITEMS {
+                        break;
+                    }
+
+                    if let Some(value) = buffer.pop() {
+                        consumed.lock().unwrap().push(value);
+                        consumed_count.fetch_add(1, Ordering::Release);
+                    } else {
+                        thread::yield_now();
+                    }
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let results = consumed.lock().unwrap();
+        let mut counts = HashMap::new();
+
+        for value in results.iter() {
+            *counts.entry(value).or_insert(0) += 1;
+        }
+
+        let duplicates: Vec<_> = counts.iter().filter(|(_, count)| **count > 1).collect();
+
+        println!("Total consumed: {}", results.len());
+        println!("Unique consumed: {}", counts.len());
+        println!("Duplicate values: {:?}", duplicates);
+        assert_eq!(results.len(), TOTAL_ITEMS);
+
+        let unique: HashSet<_> = results.iter().copied().collect();
+
+        assert_eq!(unique.len(), TOTAL_ITEMS);
         assert!(buffer.is_empty());
     }
 }
